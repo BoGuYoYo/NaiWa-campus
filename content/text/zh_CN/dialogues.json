@@ -519,5 +519,99 @@
       "深呼吸。",
       "大学生活，开始了！"
     ]
+  },
+  "evt.arc_chenlang_crisis.body.1": {
+    "speaker": null,
+    "portrait": null,
+    "lines": [
+      "图书馆闭馆前，李振兴还对着一摞真题发呆。",
+      "桌角的草稿纸揉成一团，他的眼眶有些发青。"
+    ]
+  },
+  "evt.arc_chenlang_crisis.body.2": {
+    "speaker": "npc_chenlang",
+    "portrait": "portrait_npc_chenlang_sad",
+    "lines": [
+      "「……模拟考连续两次没过线，我有点撑不住了。」",
+      "「或许我根本不是读研的料，早点找工作算了。」"
+    ]
+  },
+  "evt.arc_chenlang_followup.body.1": {
+    "speaker": null,
+    "portrait": null,
+    "lines": [
+      "两天后在图书馆再见到李振兴，",
+      "他面前的复习计划表只写了一半。"
+    ]
+  },
+  "evt.arc_chenlang_followup.body.2": {
+    "speaker": "npc_chenlang",
+    "portrait": "portrait_npc_chenlang_sad",
+    "lines": [
+      "「这两天我想了很多，还是有些犹豫……」",
+      "「你觉得，我真的还能再试一次吗？」"
+    ]
+  },
+  "evt.arc_sumo_crisis.body.1": {
+    "speaker": null,
+    "portrait": null,
+    "lines": [
+      "社团活动室里安静得反常，白板上的排期表划得乱七八糟。",
+      "符闹吃趴在服务器报价单前，难得没有大嗓门招呼。"
+    ]
+  },
+  "evt.arc_sumo_crisis.body.2": {
+    "speaker": "npc_sumo",
+    "portrait": "portrait_npc_sumo_sad",
+    "lines": [
+      "「……场地审批又被驳回了，备用服务器也彻底报废。」",
+      "「或许我根本撑不起这个社团，干脆解散算了。」"
+    ]
+  },
+  "evt.arc_sumo_followup.body.1": {
+    "speaker": null,
+    "portrait": null,
+    "lines": [
+      "过两天再进活动室时，符闹吃正对着空纸箱发怔，",
+      "手里的社团印章转了一圈又停下。"
+    ]
+  },
+  "evt.arc_sumo_followup.body.2": {
+    "speaker": "npc_sumo",
+    "portrait": "portrait_npc_sumo_sad",
+    "lines": [
+      "「兄弟，我还是拿不定主意……社团真的还有救吗？」"
+    ]
+  },
+  "evt.arc_xiaoyou_crisis.body.1": {
+    "speaker": null,
+    "portrait": null,
+    "lines": [
+      "食堂角落的餐盘早就收空了，奈珑却一直没动笔。",
+      "速写本合得严严实实，旁边放着一张皱巴巴的退稿单。"
+    ]
+  },
+  "evt.arc_xiaoyou_crisis.body.2": {
+    "speaker": "npc_xiaoyou",
+    "portrait": "portrait_npc_xiaoyou_sad",
+    "lines": [
+      "「……连续三次投稿都没入选，我大概真的没什么天赋。」",
+      "「我在想要不要把画板收起来，去外面找份普通兼职。」"
+    ]
+  },
+  "evt.arc_xiaoyou_followup.body.1": {
+    "speaker": null,
+    "portrait": null,
+    "lines": [
+      "这天在食堂碰见奈珑时，她面前的帆布画袋只露出一角，",
+      "整个人比前两天更安静了些。"
+    ]
+  },
+  "evt.arc_xiaoyou_followup.body.2": {
+    "speaker": "npc_xiaoyou",
+    "portrait": "portrait_npc_xiaoyou_sad",
+    "lines": [
+      "「那个……画展报名截止就在这周，我还是有点怕。」"
+    ]
   }
 }

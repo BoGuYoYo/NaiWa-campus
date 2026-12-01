@@ -86,7 +86,12 @@ def test_roundtrip_preserves_state():
     state = GameState(day_index=9, action_slot=2, mood=44, energy=30, phase="campus")
     state.stats = {"academic": 55, "stamina": 33, "social": 21, "interest": 66}
     state.relationships["npc_sumo"] = 4
-    state.flags = {"accepted_lab"}
+    state.flags = {
+        "accepted_lab",
+        "arc_sumo_wavering",
+        "arc_chenlang_wavering",
+        "arc_xiaoyou_wavering",
+    }
     state.counters = {"library_count": 3}
     state.today_counts = {"eat_canteen": 1}
     state.event_log = ["sem_1_club_fair:fair_lab"]
@@ -95,6 +100,21 @@ def test_roundtrip_preserves_state():
 
     restored = GameState.from_dict(state.to_dict())
     assert restored.to_dict() == state.to_dict()
+
+
+@pytest.mark.parametrize("day_index,expected_flags", [
+    (7, {"accepted_lab"}),
+    (8, {"accepted_lab", "arc_sumo_wavering", "arc_chenlang_wavering", "arc_xiaoyou_wavering"}),
+    (11, {"accepted_lab", "arc_sumo_wavering", "arc_chenlang_wavering", "arc_xiaoyou_wavering"}),
+    (12, {"accepted_lab", "arc_sumo_abandoned", "arc_chenlang_abandoned", "arc_xiaoyou_abandoned"}),
+])
+def test_from_dict_normalizes_legacy_arc_flags_idempotently(day_index, expected_flags):
+    raw = GameState(day_index=day_index).to_dict()
+    raw["flags"] = ["accepted_lab"]
+    restored = GameState.from_dict(raw)
+    assert restored.flags == expected_flags
+    # 再次反序列化幂等
+    assert GameState.from_dict(restored.to_dict()).to_dict() == restored.to_dict()
 
 
 def test_from_dict_tolerates_garbage_and_clamps():

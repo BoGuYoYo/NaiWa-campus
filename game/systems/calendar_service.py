@@ -52,9 +52,10 @@ class CalendarService:
         state.talked_today.clear()
         state.action_slot = 0
 
-        # 5) 推进日期
+        # 5) 推进日期并静默推进 NPC 个人弧线（不抢占学期事件）
         finished = state.day_index
         state.day_index = finished + 1
+        self._advance_npc_arcs(state)
 
         # 6) 每学期第 2 天结束时触发学期事件
         semester_event_id: str | None = None
@@ -71,4 +72,12 @@ class CalendarService:
             new_day_index=state.day_index,
             semester_event_id=semester_event_id,
             graduated=graduated,
+        )
+
+    @staticmethod
+    def _advance_npc_arcs(state: GameState) -> None:
+        state.normalize_npc_arcs(
+            crisis_start_day=spec_data.ARC_CRISIS_START_DAY,
+            crisis_deadline_day=spec_data.ARC_CRISIS_DEADLINE_DAY,
+            support_threshold=spec_data.ARC_SUPPORT_THRESHOLD,
         )

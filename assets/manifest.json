@@ -2446,6 +2446,16 @@
         "width_m": 4.54,
         "height_m": 3.6
       }
+    },
+    {
+      "id": "icon_bubble_alert",
+      "type": "image",
+      "path": "ui/icon_bubble_alert.png",
+      "license_id": "LIC-0220",
+      "tags": [
+        "final",
+        "ui_icon"
+      ]
     }
   ]
 }

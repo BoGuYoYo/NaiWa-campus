@@ -16,8 +16,31 @@ STAT_KEYS = ("academic", "stamina", "social", "interest")
 RELATIONSHIP_KEYS = ("npc_sumo", "npc_chenlang", "npc_xiaoyou")
 #: B 的规则系统（spec_data / content_db）按这个名字取 NPC 列表；与关系键同源
 NPC_IDS = RELATIONSHIP_KEYS
+ARC_STATUSES = ("pursuing", "wavering", "persisted", "abandoned")
 OPENING_NPCS_ACTIVE = "opening_npcs_active"
 OPENING_CEREMONY_DONE = "opening_ceremony_done"
+
+
+def npc_short_id(npc_id: str) -> str:
+    """Return short NPC identifier without the `npc_` prefix."""
+    return str(npc_id).removeprefix("npc_")
+
+
+def arc_flag(npc_id: str, status: str) -> str:
+    """Return the persistent arc flag name for an NPC and status."""
+    return f"arc_{npc_short_id(npc_id)}_{status}"
+
+
+def npc_arc_status(state: Any, npc_id: str) -> str:
+    """Derive an NPC's personal arc status purely from `state.flags`."""
+    flags = getattr(state, "flags", ()) or ()
+    if arc_flag(npc_id, "persisted") in flags:
+        return "persisted"
+    if arc_flag(npc_id, "abandoned") in flags:
+        return "abandoned"
+    if arc_flag(npc_id, "wavering") in flags:
+        return "wavering"
+    return "pursuing"
 STAT_MIN = 0
 STAT_MAX = 100
 MOOD_MIN = 0
@@ -185,6 +208,52 @@ class GameState:
         if self.phase not in PHASES:
             self.phase = "campus"
 
+    def normalize_npc_arcs(
+        self,
+        *,
+        crisis_start_day: int = 8,
+        crisis_deadline_day: int = 12,
+        support_counter: str | None = None,
+        support_threshold: int = 1,
+        npc_ids: Iterable[str] = NPC_IDS,
+    ) -> None:
+        """Idempotently synchronize NPC personal arc flags with `day_index`.
+
+        Ensures legacy v2 saves loaded mid-playthrough (S5..S6 or S7+) enter
+        `wavering` or resolve to `abandoned` consistently with `npc_arc_status`.
+        """
+        for npc_id in npc_ids:
+            short = npc_short_id(npc_id)
+            status = npc_arc_status(self, npc_id)
+            wavering_flag = arc_flag(npc_id, "wavering")
+            comforted_flag = arc_flag(npc_id, "comforted")
+            persisted_flag = arc_flag(npc_id, "persisted")
+            abandoned_flag = arc_flag(npc_id, "abandoned")
+
+            if status in ("persisted", "abandoned"):
+                self.flags.discard(wavering_flag)
+                self.flags.discard(comforted_flag)
+                continue
+
+            if crisis_start_day <= self.day_index < crisis_deadline_day:
+                if status == "pursuing":
+                    self.flags.add(wavering_flag)
+                continue
+
+            if self.day_index >= crisis_deadline_day:
+                counter_key = (
+                    support_counter
+                    if support_counter and npc_id == "npc_chenlang"
+                    else f"arc_{short}_support"
+                )
+                support = self.counters.get(counter_key, 0)
+                if comforted_flag in self.flags and support >= support_threshold:
+                    self.flags.add(persisted_flag)
+                else:
+                    self.flags.add(abandoned_flag)
+                self.flags.discard(wavering_flag)
+                self.flags.discard(comforted_flag)
+
     # ------------------------------------------------------------------ #
     # 序列化：set 序列化为排序后的 list
     # ------------------------------------------------------------------ #
@@ -251,6 +320,7 @@ class GameState:
         state.tutorial_done = _as_str_set(raw.get("tutorial_done"))
         state.play_seconds = _as_float(raw.get("play_seconds"), 0.0)
         state.clamp()
+        state.normalize_npc_arcs()
         return state
 
     def summary(self) -> dict[str, Any]:

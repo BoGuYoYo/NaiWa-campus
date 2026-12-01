@@ -86,6 +86,17 @@ class NpcMark:
 
 
 @dataclass(frozen=True)
+class CrisisNpcSpot:
+    """低谷期（wavering）NPC 迁移到室外校园后的站位与动态交互半径。"""
+
+    npc_id: str
+    name: str
+    x: float
+    y: float
+    radius: float
+
+
+@dataclass(frozen=True)
 class Interior:
     id: str
     origin: tuple[float, float]
@@ -185,6 +196,9 @@ class MapData:
         self._outdoor_npc_marks = self._load_outdoor_npc_marks(
             raw_map.get("outdoor", {}).get("npc_marks", [])
         )
+        self._outdoor_crisis_spots = self._load_outdoor_crisis_spots(
+            raw_map.get("outdoor", {}).get("crisis_npc_marks", [])
+        )
         self._buildings = self._load_buildings(raw_map.get("buildings"))
         self._areas = self._load_areas(raw_map.get("areas"))
         self._props = self._load_props(raw_map.get("props", []))
@@ -192,6 +206,22 @@ class MapData:
         self._interactables = self._load_interactables(raw_ia.get("interactables"))
         self._validate_relations()
 
+        self._outdoor_crisis_interactables = tuple(
+            Interactable(
+                id=f"ia_crisis_{spot.npc_id}",
+                name=spot.name,
+                scene=CAMPUS_SCENE,
+                location_id=self.outdoor_location_at(spot.x, spot.y),
+                x=spot.x,
+                y=spot.y,
+                radius=spot.radius,
+                type="npc",
+                target=spot.npc_id,
+            )
+            for spot in self._outdoor_crisis_spots
+        )
+        self._crisis_ia_by_id = {ia.id: ia for ia in self._outdoor_crisis_interactables}
+        self._crisis_spot_by_npc = {spot.npc_id: spot for spot in self._outdoor_crisis_spots}
         self._collider_cache: dict[str, tuple[Rect, ...]] = {}
 
     # ---------------------------------------------------------------- 加载
@@ -348,6 +378,35 @@ class MapData:
             marks.append(NpcMark(name=str(item.get("name", "")), x=x, y=y))
         return tuple(marks)
 
+    def _load_outdoor_crisis_spots(self, raw: Any) -> tuple[CrisisNpcSpot, ...]:
+        if raw in (None, []):
+            return ()
+        if not isinstance(raw, (list, tuple)):
+            raise MapDataError("outdoor.crisis_npc_marks 必须是数组")
+        spots: list[CrisisNpcSpot] = []
+        seen_npcs: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise MapDataError(f"outdoor.crisis_npc_marks[] 必须是对象：{item!r}")
+            npc_id = _check_id(item.get("npc_id"), "outdoor.crisis_npc_marks[]")
+            if npc_id in seen_npcs:
+                raise MapDataError(f"outdoor.crisis_npc_marks npc_id 重复：{npc_id}")
+            seen_npcs.add(npc_id)
+            name = str(item.get("name", "")).strip()
+            if not name:
+                raise MapDataError(f"outdoor.crisis_npc_marks[{npc_id}].name 不能为空")
+            x, y = _check_point(item, f"outdoor.crisis_npc_marks[{npc_id}]")
+            if not self._inside(self._bounds, (x, y)):
+                raise MapDataError(f"outdoor.crisis_npc_marks[{npc_id}] 站位在室外地图之外：({x}, {y})")
+            try:
+                radius = float(item.get("radius", 0.0))
+            except (TypeError, ValueError) as exc:
+                raise MapDataError(f"outdoor.crisis_npc_marks[{npc_id}].radius 含非数值") from exc
+            if radius <= 0.0:
+                raise MapDataError(f"outdoor.crisis_npc_marks[{npc_id}].radius 必须为正数：{radius}")
+            spots.append(CrisisNpcSpot(npc_id=npc_id, name=name, x=x, y=y, radius=radius))
+        return tuple(spots)
+
     def _load_interactables(self, raw: Any) -> tuple[Interactable, ...]:
         if not isinstance(raw, list) or not raw:
             raise MapDataError("interactables 必须是非空数组")
@@ -436,6 +495,22 @@ class MapData:
     def outdoor_npc_marks(self) -> tuple[NpcMark, ...]:
         """室外固定 NPC 站位（开局争论、常驻 NPC 等）。"""
         return self._outdoor_npc_marks
+
+    @property
+    def outdoor_crisis_spots(self) -> tuple[CrisisNpcSpot, ...]:
+        """低谷期（wavering）NPC 迁移后的室外站位列表。"""
+        return self._outdoor_crisis_spots
+
+    @property
+    def outdoor_crisis_interactables(self) -> tuple[Interactable, ...]:
+        """低谷期室外站位对应的动态交互点模板（不计入静态 interactables 列表）。"""
+        return self._outdoor_crisis_interactables
+
+    def crisis_interactable_by_id(self, ia_id: str) -> Interactable | None:
+        return self._crisis_ia_by_id.get(ia_id)
+
+    def crisis_spot_for_npc(self, npc_id: str) -> CrisisNpcSpot | None:
+        return self._crisis_spot_by_npc.get(npc_id)
 
     @property
     def interiors(self) -> tuple[Interior, ...]:

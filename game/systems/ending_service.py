@@ -8,7 +8,8 @@
 from __future__ import annotations
 
 from game.core.results import EndingResult
-from game.core.state import GameState
+from game.core.state import GameState, npc_arc_status
+from game.systems import spec_data
 from game.systems.conditions import evaluate_all
 from game.systems.content_db import ContentDB, get_db
 
@@ -30,8 +31,22 @@ class EndingService:
         return EndingResult(ending_id="ending_mediocre", matched=[], highlights=[])
 
     @staticmethod
+    def _npc_outcomes(state: GameState) -> list[str]:
+        outcomes: list[str] = []
+        for npc_id in spec_data.NPC_IDS:
+            status = npc_arc_status(state, npc_id)
+            if status in ("persisted", "abandoned"):
+                outcomes.append(f"npc_outcome:{npc_id}:{status}")
+            elif status == "wavering" or state.day_index >= spec_data.ARC_CRISIS_DEADLINE_DAY:
+                outcomes.append(f"npc_outcome:{npc_id}:abandoned")
+        return outcomes
+
+    @staticmethod
     def _highlights(state: GameState) -> list[str]:
-        counters = sorted(state.counters.items(), key=lambda kv: (-kv[1], kv[0]))
+        counters = sorted(
+            ((name, count) for name, count in state.counters.items() if not name.startswith("arc_")),
+            key=lambda kv: (-kv[1], kv[0]),
+        )
         top = [f"{name}×{count}" for name, count in counters[:3]]
         # event_log 里同时存在「事件 id」（开播时登记）与「id:choice」（结算后登记），
         # 两行都会渲染成回顾条目 —— 同一个事件在结局回顾里出现两次。
@@ -42,4 +57,4 @@ class EndingService:
                 continue
             event_id, _, _choice_id = entry.partition(":")
             settled[event_id] = entry
-        return top + list(settled.values())
+        return top + list(settled.values()) + EndingService._npc_outcomes(state)

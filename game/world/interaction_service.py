@@ -15,8 +15,9 @@ import time
 from typing import Any, Callable
 
 from game.core.results import InteractionResult, PromptView
+from game.core.state import NPC_IDS, npc_arc_status, npc_short_id
 from game.world.map_data import CAMPUS_SCENE, Interactable, MapData, MapDataError
-from game.world.trigger_zone import scene_of
+from game.world.trigger_zone import npc_migrated_outdoors, scene_of
 
 REPEAT_LOCK_SECONDS = 0.3  # E 键 0.3 秒内的重复按键忽略
 
@@ -99,7 +100,7 @@ class InteractionService:
 
         return PromptView(
             interactable_id=ia.id,
-            label_text_id=self._label_for(ia),
+            label_text_id=self._label_for(ia, state),
             enabled=enabled,
             reason_code=reason,
             cost_preview=cost,
@@ -146,23 +147,34 @@ class InteractionService:
     # ---------------------------------------------------------------- 内部
 
     def _lookup(self, state, interactable_id: str) -> Interactable | None:
-        """按当前场景查交互点；场景不匹配返回 None。"""
+        """按当前场景与 NPC 迁移状态查交互点；不激活或场景不匹配返回 None。"""
+        current_scene = scene_of(state, self.map_data)
+        crisis_ia = self.map_data.crisis_interactable_by_id(interactable_id)
+        if crisis_ia is not None:
+            if current_scene != CAMPUS_SCENE:
+                return None
+            return crisis_ia if npc_migrated_outdoors(self.map_data, state, crisis_ia.target) else None
         ia = self._known(interactable_id)
-        if ia is None:
+        if ia is None or ia.scene != current_scene:
             return None
-        return ia if ia.scene == scene_of(state, self.map_data) else None
+        if ia.type == "npc" and ia.scene != CAMPUS_SCENE and npc_migrated_outdoors(self.map_data, state, ia.target):
+            return None
+        return ia
 
     def _known(self, interactable_id: str) -> Interactable | None:
         try:
             return self.map_data.interactable(interactable_id)
         except MapDataError:
-            return None
+            return self.map_data.crisis_interactable_by_id(interactable_id)
 
-    def _label_for(self, ia: Interactable) -> str:
+    def _label_for(self, ia: Interactable, state: Any = None) -> str:
         if ia.type == "activity":
             return f"act.{ia.target}.name"
         if ia.type == "npc":
-            return f"npc.{ia.target.removeprefix('npc_')}.talk_prompt"
+            short = npc_short_id(ia.target)
+            if state is not None and ia.target in NPC_IDS and npc_arc_status(state, ia.target) == "wavering":
+                return f"npc.{short}.talk_prompt_wavering"
+            return f"npc.{short}.talk_prompt"
         if ia.type == "door":
             return "ui.prompt.enter"
         if ia.type == "save":

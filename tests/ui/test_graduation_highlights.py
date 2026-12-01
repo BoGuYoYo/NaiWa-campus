@@ -58,3 +58,15 @@ def test_full_run_highlights_all_resolve(scene):
     resolved = [scene._highlight_line(h) for h in ending.highlights]
     assert resolved and all(resolved)
     assert not any(line.startswith("#") for line in resolved)
+
+
+def test_npc_outcome_highlights_resolve_and_unknown_drops(scene):
+    assert "李振兴" in scene._highlight_line("npc_outcome:npc_chenlang:persisted")
+    assert "上岸" in scene._highlight_line("npc_outcome:npc_chenlang:persisted")
+    assert "放弃考研" in scene._highlight_line("npc_outcome:npc_chenlang:abandoned")
+    assert "符闹吃" in scene._highlight_line("npc_outcome:npc_sumo:persisted")
+    assert "解散" in scene._highlight_line("npc_outcome:npc_sumo:abandoned")
+    assert "奈珑" in scene._highlight_line("npc_outcome:npc_xiaoyou:persisted")
+    assert "封笔" in scene._highlight_line("npc_outcome:npc_xiaoyou:abandoned")
+    assert scene._highlight_line("npc_outcome:npc_nobody:persisted") == ""
+    assert scene._highlight_line("npc_outcome:") == ""

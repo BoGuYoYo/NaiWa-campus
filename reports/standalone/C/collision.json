@@ -2,17 +2,17 @@
   "agent": "C",
   "check": "collision-fuzz",
   "ok": true,
-  "iterations": 3000,
+  "iterations": 50,
   "seed": 20261109,
-  "blocked_steps": 55,
-  "max_step_distance": 0.199932,
+  "blocked_steps": 0,
+  "max_step_distance": 0.196331,
   "bounds": [
     0.0,
     0.0,
     80.0,
     60.0
   ],
-  "obstacle_count": 34,
+  "obstacle_count": 115,
   "failures": [],
   "failure_count": 0
 }

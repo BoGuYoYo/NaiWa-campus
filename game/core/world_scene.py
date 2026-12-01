@@ -28,9 +28,11 @@ from typing import Any, Callable
 from panda3d.core import TextNode, TextureStage
 
 from game import config
-from game.core.event_bus import TOPIC_DAY_ENDED
+from game.core.event_bus import TOPIC_ACTIVITY_DONE, TOPIC_DAY_ENDED, TOPIC_EVENT_FINISHED
 from game.core.results import EventView, PromptView
-from game.core.state import OPENING_NPCS_ACTIVE, GameState
+from game.core.state import NPC_IDS, OPENING_NPCS_ACTIVE, GameState, npc_arc_status
+from game.world.map_data import NpcMark
+from game.world.trigger_zone import npc_migrated_outdoors
 from game.systems.content_db import ContentError
 from game.ui import theme
 from game.ui.day_summary import DaySummary
@@ -151,6 +153,12 @@ class WorldSceneBase:
         self.tutorial_overlay = None
         self.debug = None
         self._tutorial_day_handler = None
+        self._bubble_handlers: list[tuple[str, Any]] = []
+        self._npc_cards: list[Any] = []
+        self._npc_bubbles: list[tuple[str, Any, tuple[float, float, float]]] = []
+        self._bubble_elapsed = 0.0
+        self._bubble_refresh_accum = 0.0
+        self._last_npc_state_sig: tuple[Any, ...] | None = None
         self._last_player_position: tuple[float, float] | None = None
         self._last_ia: str | None = None
         self._state: GameState | None = None
@@ -172,7 +180,7 @@ class WorldSceneBase:
         self.root = self.app.render.attachNewNode(f"{type(self).__name__}")
         self.scene = self.build_scene(self.root)
         self.rig = CameraRig()
-        self.candidates = make_candidates(self.md, self.scene_id)
+        self.candidates = make_candidates(self.md, self.scene_id, self._state)
         self.tracker = PromptTracker()
 
         if self._state is not None and spawn:
@@ -214,6 +222,7 @@ class WorldSceneBase:
         self.player.apply_pose()
         self._apply_scene_camera()
         self._place_npc_marks()
+        self._refresh_npc_bubbles()
 
         self.hud = HUD(self.app.ui_root, self.app.ui_transform, self.app.text, self.app.registry)
         self.hud.update(self._state)
@@ -238,6 +247,11 @@ class WorldSceneBase:
         self._tutorial_day_handler = self.app.bus.subscribe(
             TOPIC_DAY_ENDED, self._on_tutorial_day_ended
         )
+        self._bubble_handlers = [
+            (TOPIC_ACTIVITY_DONE, self.app.bus.subscribe(TOPIC_ACTIVITY_DONE, self._on_arc_changed)),
+            (TOPIC_DAY_ENDED, self.app.bus.subscribe(TOPIC_DAY_ENDED, self._on_arc_changed)),
+            (TOPIC_EVENT_FINISHED, self.app.bus.subscribe(TOPIC_EVENT_FINISHED, self._on_arc_changed)),
+        ]
         self.debug = self._build_debug_draw()
         self._bind_input()
         self._refresh_prompt(force=True)
@@ -320,6 +334,14 @@ class WorldSceneBase:
         if self._tutorial_day_handler is not None:
             self.app.bus.unsubscribe(TOPIC_DAY_ENDED, self._tutorial_day_handler)
             self._tutorial_day_handler = None
+        for topic, handler in getattr(self, "_bubble_handlers", ()):
+            self.app.bus.unsubscribe(topic, handler)
+        if hasattr(self, "_bubble_handlers"):
+            self._bubble_handlers.clear()
+        if hasattr(self, "_npc_cards"):
+            self._npc_cards.clear()
+        if hasattr(self, "_npc_bubbles"):
+            self._npc_bubbles.clear()
         if self.tutorial_overlay is not None:
             self.tutorial_overlay.destroy()
             self.tutorial_overlay = None
@@ -370,6 +392,7 @@ class WorldSceneBase:
         if self.hud is not None and not self.hud.visible:
             self.hud.show()
         self.animator.tick(dt)
+        self._update_npc_bubbles(dt)
         self._update_scene_camera(dt, force=False)
         self._refresh_prompt()
         self.hud.update(self._state)
@@ -416,21 +439,85 @@ class WorldSceneBase:
         "李振兴": "chenlang", "陈朗": "chenlang",
         "奈珑": "xiaoyou", "小柚": "xiaoyou",
     }
+    NPC_NAME_TO_ID: dict[str, str] = {
+        name: f"npc_{short}" for name, short in NPC_ART.items()
+    }
+    BUBBLE_ASSET_ID = "icon_bubble_alert"
+    BUBBLE_SIZE_METERS = 16.0 / config.PIXELS_PER_METER
+    BUBBLE_HEIGHT_METERS = 2.15
+    BUBBLE_BOB_AMPLITUDE = 0.12
+    BUBBLE_BOB_SPEED = 3.0
+    BUBBLE_REFRESH_SECONDS = 0.25
 
     def npc_marks(self):
         """当前场景要摆哪些 NPC 站位。子类覆盖。"""
         return ()
+
+    def _load_optional_texture(self, asset_id: str):
+        """存在且可读时返回贴图；缺失或不可读时返回 None，避免生成占位图。"""
+        registry = getattr(self.app, "registry", None)
+        if registry is None:
+            return None
+        has_tex = getattr(registry, "has_texture", None)
+        if callable(has_tex):
+            if not has_tex(asset_id):
+                return None
+        elif asset_id not in registry or not registry.file_exists(asset_id):
+            return None
+        try:
+            texture = registry.load_texture(asset_id)
+        except Exception as exc:  # pragma: no cover
+            LOG.warning("[WORLD] 可选贴图加载失败 %s: %s", asset_id, exc)
+            return None
+        from panda3d.core import SamplerState
+
+        texture.set_magfilter(SamplerState.FT_nearest)
+        texture.set_minfilter(SamplerState.FT_nearest)
+        return texture
+
+    def _make_npc_bubble_card(self, npc_id: str, x: float, y: float, texture):
+        from panda3d.core import CardMaker, TransparencyAttrib
+
+        half_w = self.BUBBLE_SIZE_METERS / 2.0
+        maker = CardMaker(f"bubble_{npc_id}")
+        maker.setFrame(-half_w, half_w, 0.0, self.BUBBLE_SIZE_METERS)
+        card = self.scene.root.attachNewNode(maker.generate())
+        card.setTransparency(TransparencyAttrib.MBinary)
+        card.setP(config.CAMERA_TILT_DEGREES)
+        card.setLightOff()
+        card.setTexture(texture, 1)
+        base_pos = (x, y - 0.05, self.BUBBLE_HEIGHT_METERS)
+        card.setPos(*base_pos)
+        card.hide()
+        return card, base_pos
+
+    def _clear_npc_marks(self) -> None:
+        for card in getattr(self, "_npc_cards", ()):
+            if card is not None and not card.is_empty():
+                card.remove_node()
+        if hasattr(self, "_npc_cards"):
+            self._npc_cards.clear()
+        for _npc_id, bubble_card, _base_pos in getattr(self, "_npc_bubbles", ()):
+            if bubble_card is not None and not bubble_card.is_empty():
+                bubble_card.remove_node()
+        if hasattr(self, "_npc_bubbles"):
+            self._npc_bubbles.clear()
 
     def _place_npc_marks(self) -> None:
         """按 npc_marks 摆 NPC 立牌（正面朝镜头，脚点贴地）。
 
         室内用房间本地坐标（要加房间原点），室外直接用世界坐标。
         """
+        self._clear_npc_marks()
+        self._npc_cards = []
+        self._npc_bubbles = []
+        self._last_npc_state_sig = self._npc_state_signature()
         marks = self.npc_marks()
         if not marks or self.scene is None:
             return
         from panda3d.core import TextureStage
 
+        bubble_tex = self._load_optional_texture(self.BUBBLE_ASSET_ID)
         ox, oy = self._npc_mark_origin()
         for mark in marks:
             short = self.NPC_ART.get(mark.name)
@@ -451,6 +538,73 @@ class WorldSceneBase:
             card.set_tex_scale(stage, u1 - u0, v1 - v0)
             card.set_pos(ox + mark.x, oy + mark.y, 0.0)
             card.set_h(0.0)
+            self._npc_cards.append(card)
+            if bubble_tex is not None:
+                npc_id = self.NPC_NAME_TO_ID.get(mark.name, f"npc_{short}")
+                bubble_card, base_pos = self._make_npc_bubble_card(
+                    npc_id, ox + mark.x, oy + mark.y, bubble_tex
+                )
+                self._npc_bubbles.append((npc_id, bubble_card, base_pos))
+
+    def _npc_state_signature(self) -> tuple[Any, ...]:
+        if self._state is None:
+            return ()
+        flags = getattr(self._state, "flags", None)
+        has_opening = bool(
+            getattr(self, "scene_id", None) == "campus"
+            and flags is not None
+            and OPENING_NPCS_ACTIVE in flags
+        )
+        statuses = tuple((npc_id, npc_arc_status(self._state, npc_id)) for npc_id in NPC_IDS)
+        return (has_opening, statuses)
+
+    def _sync_npc_state(self) -> None:
+        sig = self._npc_state_signature()
+        prev_sig = getattr(self, "_last_npc_state_sig", None)
+        if prev_sig != sig and getattr(self, "md", None) is not None and self.scene is not None:
+            from game.world.trigger_zone import make_candidates
+
+            self.candidates = make_candidates(self.md, self.scene_id, self._state)
+            if getattr(self, "tracker", None) is not None:
+                self.tracker.reset()
+            self._last_ia = None
+            self._place_npc_marks()
+            self._refresh_npc_bubbles()
+            if getattr(self, "prompt", None) is not None and getattr(self, "player", None) is not None:
+                if getattr(getattr(self.app, "scenes", None), "input_locked", False):
+                    self.prompt.hide_prompt()
+                else:
+                    self._refresh_prompt(force=True)
+            return
+        self._refresh_npc_bubbles()
+
+    def _on_arc_changed(self, **_data: Any) -> None:
+        self._sync_npc_state()
+
+    def _refresh_npc_bubbles(self) -> None:
+        bubbles = getattr(self, "_npc_bubbles", None)
+        if not bubbles:
+            return
+        for npc_id, bubble_card, _base_pos in bubbles:
+            show = self._state is not None and npc_arc_status(self._state, npc_id) == "wavering"
+            if show:
+                bubble_card.show()
+            else:
+                bubble_card.hide()
+
+    def _update_npc_bubbles(self, dt: float) -> None:
+        self._bubble_refresh_accum = getattr(self, "_bubble_refresh_accum", 0.0) + dt
+        if self._bubble_refresh_accum >= self.BUBBLE_REFRESH_SECONDS:
+            self._bubble_refresh_accum = 0.0
+            self._sync_npc_state()
+        bubbles = getattr(self, "_npc_bubbles", None)
+        if not bubbles:
+            return
+        self._bubble_elapsed = getattr(self, "_bubble_elapsed", 0.0) + dt
+        dz = self.BUBBLE_BOB_AMPLITUDE * math.sin(self._bubble_elapsed * self.BUBBLE_BOB_SPEED)
+        for _npc_id, bubble_card, (bx, by, bz) in bubbles:
+            if not bubble_card.is_hidden():
+                bubble_card.set_pos(bx, by, bz + dz)
 
     def _npc_mark_origin(self) -> tuple[float, float]:
         """npc_marks 的坐标基准。室内是房间原点，室外是 (0, 0)。"""
@@ -678,9 +832,19 @@ class CampusSceneAdapter(WorldSceneBase):
         )
 
     def npc_marks(self):
+        marks: list[NpcMark] = []
+        seen_names: set[str] = set()
+        if self._state is not None:
+            for spot in self.md.outdoor_crisis_spots:
+                if npc_migrated_outdoors(self.md, self._state, spot.npc_id) and spot.name not in seen_names:
+                    marks.append(NpcMark(name=spot.name, x=spot.x, y=spot.y))
+                    seen_names.add(spot.name)
         if self._state is not None and OPENING_NPCS_ACTIVE in self._state.flags:
-            return self.md.outdoor_npc_marks
-        return ()
+            for mark in self.md.outdoor_npc_marks:
+                if mark.name not in seen_names:
+                    marks.append(mark)
+                    seen_names.add(mark.name)
+        return tuple(marks)
 
     def _clamp_bounds(self) -> tuple[tuple[float, float], tuple[float, float]]:
         """按 A 的渲染管线 film 尺寸计算室外镜头 target 边界，保证不露出地图外。"""
@@ -800,7 +964,16 @@ class InteriorSceneAdapter(WorldSceneBase):
     def npc_marks(self):
         if not self.scene_id.startswith("loc_"):
             return ()
-        return self.md.interior(self.scene_id).npc_marks
+        marks = self.md.interior(self.scene_id).npc_marks
+        if self._state is None:
+            return marks
+        kept = []
+        for mark in marks:
+            npc_id = self.NPC_NAME_TO_ID.get(mark.name)
+            if npc_id is not None and npc_migrated_outdoors(self.md, self._state, npc_id):
+                continue
+            kept.append(mark)
+        return tuple(kept)
 
     def _npc_mark_origin(self) -> tuple[float, float]:
         return self.md.interior(self.scene_id).origin

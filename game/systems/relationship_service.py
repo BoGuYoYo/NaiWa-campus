@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from game.core.results import ActivityResult
-from game.core.state import GameState
+from game.core.state import GameState, arc_flag, npc_arc_status, npc_short_id
 from game.systems import spec_data
 from game.systems.content_db import ContentDB, get_db
 from game.systems.effects import apply
@@ -64,6 +64,36 @@ class RelationshipService:
             break
         return triggered, added_flags, deltas
 
+    @staticmethod
+    def _is_event_settled(state: GameState, event_id: str) -> bool:
+        prefix = f"{event_id}:"
+        return any(entry.startswith(prefix) for entry in state.event_log)
+
+    def check_crisis(self, state: GameState, npc_id: str) -> str | None:
+        """检查处于动摇期的 NPC 是否应优先触发跨路线交心事件。"""
+        if npc_id not in spec_data.NPC_IDS:
+            return None
+        if (
+            npc_arc_status(state, npc_id) != "wavering"
+            or state.day_index >= spec_data.ARC_CRISIS_DEADLINE_DAY
+        ):
+            return None
+        short = npc_short_id(npc_id)
+        crisis_id = f"arc_{short}_crisis"
+        if (
+            not self._is_event_settled(state, crisis_id)
+            and self.db.event(crisis_id) is not None
+        ):
+            return crisis_id
+        followup_id = f"arc_{short}_followup"
+        if (
+            arc_flag(npc_id, "comforted") in state.flags
+            and not self._is_event_settled(state, followup_id)
+            and self.db.event(followup_id) is not None
+        ):
+            return followup_id
+        return None
+
     def talk(self, state: GameState, npc_id: str) -> ActivityResult:
         ok, code = self.can_talk(state, npc_id)
         if not ok:
@@ -80,10 +110,12 @@ class RelationshipService:
         state.talked_today.add(npc_id)
         state.action_slot += 1
 
-        triggered, stage_flags, bonus = self.check_stage(state, npc_id)
-        added_flags.extend(stage_flags)
-        if triggered:
-            deltas[f"rel.{npc_id}"] = deltas.get(f"rel.{npc_id}", 0) + bonus[f"rel.{npc_id}"]
+        triggered = self.check_crisis(state, npc_id)
+        if triggered is None:
+            triggered, stage_flags, bonus = self.check_stage(state, npc_id)
+            added_flags.extend(stage_flags)
+            if triggered:
+                deltas[f"rel.{npc_id}"] = deltas.get(f"rel.{npc_id}", 0) + bonus[f"rel.{npc_id}"]
 
         return ActivityResult(
             ok=True,

@@ -41,6 +41,15 @@ class GraduationScene(UIWidget):
 
         self.page_title = UILabel(root, transform, 60, 26, "", size=theme.TITLE_SIZE)
         self.content = MultilineLabel(root, transform, 60, 62, [])
+        outcomes_title = (
+            text_db.get("ui.graduation.npc_outcomes_title")
+            if text_db.has("ui.graduation.npc_outcomes_title")
+            else "同窗去向"
+        )
+        self.npc_outcome_title = UILabel(
+            root, transform, 248, 62, outcomes_title, color=theme.COLOR_WARN
+        )
+        self.npc_outcome_body = MultilineLabel(root, transform, 248, 82, [])
         self.ending_title = UILabel(root, transform, 60, 62, "",
                                     size=theme.TITLE_SIZE / 2, color=theme.COLOR_WARN)
         self.ending_body = MultilineLabel(root, transform, 60, 92, [])
@@ -104,6 +113,15 @@ class GraduationScene(UIWidget):
             text_id = f"ending.counter.{key.strip()}"
             if self.text_db.has(text_id):
                 return self.text_db.get(text_id, n=count, count=count)
+            return ""
+        if text.startswith("npc_outcome:"):
+            _, _, rest = text.partition(":")
+            npc_id, _, status = rest.partition(":")
+            if not npc_id or not status:
+                return ""
+            text_id = f"ending.npc_outcome.{npc_id}.{status}"
+            if self.text_db.has(text_id):
+                return self.text_db.get_raw(text_id)
             return ""
         if ":" in text:
             event_id, _, choice_id = text.partition(":")
@@ -226,7 +244,14 @@ class GraduationScene(UIWidget):
         return self._measure_node.get_width() * 12.0
 
     def _render(self) -> None:
-        for widget in (self.content, self.ending_title, self.ending_body, self.credits):
+        for widget in (
+            self.content,
+            self.npc_outcome_title,
+            self.npc_outcome_body,
+            self.ending_title,
+            self.ending_body,
+            self.credits,
+        ):
             widget.hide()
         self.page_hint.hide()
         self.return_hint.hide()
@@ -263,12 +288,32 @@ class GraduationScene(UIWidget):
         elif page == "review":
             self.page_title.set_text(self.text_db.get("ui.graduation.page2_title"))
             highlights: list[str] = []
+            npc_outcomes: list[str] = []
             for entry in getattr(self._ending, "highlights", None) or []:
+                text = str(entry or "").strip()
                 line = self._highlight_line(entry)
-                if line and line not in highlights:
+                if not line:
+                    continue
+                if text.startswith("npc_outcome:"):
+                    if line not in npc_outcomes:
+                        npc_outcomes.append(line)
+                elif line not in highlights:
                     highlights.append(line)
             if not highlights:
                 highlights = [self.text_db.get("ui.graduation.no_highlight")]
+            if npc_outcomes:
+                left_max_w = 248.0 - 60.0 - 12.0
+                wrapped_left: list[str] = []
+                for line in highlights:
+                    wrapped_left.extend(theme.wrap_cjk(line, left_max_w, self._measure))
+                highlights = wrapped_left
+                wrapped_outcomes: list[str] = []
+                max_w = theme.CANVAS_W - 248.0 - 20.0
+                for line in npc_outcomes:
+                    wrapped_outcomes.extend(theme.wrap_cjk(line, max_w, self._measure))
+                self.npc_outcome_title.show()
+                self.npc_outcome_body.set_lines(wrapped_outcomes)
+                self.npc_outcome_body.show()
             self.content.set_lines(highlights)
             self.content.show()
             self.page_hint.show()

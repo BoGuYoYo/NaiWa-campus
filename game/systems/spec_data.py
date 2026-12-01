@@ -192,6 +192,39 @@ TALK_REQUIRED_ENERGY = 5
 REL_EVENT_BONUS = 5
 MET_NPC_FLAG_PREFIX = "met_"
 
+# NPC 个人弧线（Phase 1 + Phase 2：全员跨路线危机线）
+ARC_CRISIS_START_DAY = 8       # S4 末结算后进入 S5（day_index == 8）
+ARC_CRISIS_DEADLINE_DAY = 12   # S6 末结算后进入 S7（day_index == 12）
+ARC_SUPPORT_THRESHOLD = 1
+ARC_SUPPORT_ACTIVITIES: dict[str, tuple[str, ...]] = {
+    "library_study": ("npc_chenlang",),
+    "join_club": ("npc_sumo",),
+    "create_work": ("npc_xiaoyou",),
+    "play_games": ("npc_xiaoyou",),
+}
+
+ARC_SUMO_WAVERING_FLAG = "arc_sumo_wavering"
+ARC_SUMO_COMFORTED_FLAG = "arc_sumo_comforted"
+ARC_SUMO_PERSISTED_FLAG = "arc_sumo_persisted"
+ARC_SUMO_ABANDONED_FLAG = "arc_sumo_abandoned"
+ARC_SUMO_SOCIAL_THRESHOLD = 25
+
+ARC_CHENLANG_WAVERING_FLAG = "arc_chenlang_wavering"
+ARC_CHENLANG_COMFORTED_FLAG = "arc_chenlang_comforted"
+ARC_CHENLANG_PERSISTED_FLAG = "arc_chenlang_persisted"
+ARC_CHENLANG_ABANDONED_FLAG = "arc_chenlang_abandoned"
+ARC_CHENLANG_SUPPORT_COUNTER = "arc_chenlang_support"
+ARC_CHENLANG_SUPPORT_THRESHOLD = ARC_SUPPORT_THRESHOLD
+ARC_CHENLANG_SOCIAL_THRESHOLD = 25
+ARC_CHENLANG_REL_THRESHOLD = 30
+
+ARC_XIAOYOU_WAVERING_FLAG = "arc_xiaoyou_wavering"
+ARC_XIAOYOU_COMFORTED_FLAG = "arc_xiaoyou_comforted"
+ARC_XIAOYOU_PERSISTED_FLAG = "arc_xiaoyou_persisted"
+ARC_XIAOYOU_ABANDONED_FLAG = "arc_xiaoyou_abandoned"
+ARC_XIAOYOU_SOCIAL_THRESHOLD = 25
+ARC_XIAOYOU_INTEREST_THRESHOLD = 25
+
 
 def met_npc_flag(npc_id: str) -> str:
     """Return the persistent flag set by the player's first conversation."""
@@ -522,6 +555,130 @@ def _build_relation_events() -> list[dict[str, Any]]:
 
 
 RELATION_EVENTS: list[dict[str, Any]] = _build_relation_events()
+
+def _crisis_event_pair(npc_id: str, primary_conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build a crisis + follow-up event pair for one NPC arc."""
+    short = npc_id.removeprefix("npc_")
+    wavering = f"arc_{short}_wavering"
+    comforted = f"arc_{short}_comforted"
+    persisted = f"arc_{short}_persisted"
+    abandoned = f"arc_{short}_abandoned"
+    crisis_id = f"arc_{short}_crisis"
+    followup_id = f"arc_{short}_followup"
+    return [
+        {
+            "id": crisis_id,
+            "kind": "relationship",
+            "npc_id": npc_id,
+            "speaker": npc_id,
+            "pages": [f"evt.{crisis_id}.body.1", f"evt.{crisis_id}.body.2"],
+            "choices": [
+                {
+                    "id": "empathy",
+                    "conditions": primary_conditions,
+                    "effects": {},
+                    "add_flags": [persisted],
+                    "remove_flags": [wavering, comforted],
+                },
+                {
+                    "id": "simple_comfort",
+                    "conditions": [],
+                    "effects": {},
+                    "add_flags": [comforted],
+                    "remove_flags": [],
+                },
+                {
+                    "id": "encourage_quit",
+                    "conditions": [],
+                    "effects": {},
+                    "add_flags": [abandoned],
+                    "remove_flags": [wavering, comforted],
+                },
+            ],
+        },
+        {
+            "id": followup_id,
+            "kind": "relationship",
+            "npc_id": npc_id,
+            "speaker": npc_id,
+            "pages": [f"evt.{followup_id}.body.1", f"evt.{followup_id}.body.2"],
+            "choices": [
+                {
+                    "id": "keep_going",
+                    "conditions": [],
+                    "effects": {},
+                    "add_flags": [persisted],
+                    "remove_flags": [wavering, comforted],
+                },
+                {
+                    "id": "let_go",
+                    "conditions": [],
+                    "effects": {},
+                    "add_flags": [abandoned],
+                    "remove_flags": [wavering, comforted],
+                },
+            ],
+        },
+    ]
+
+
+CRISIS_EVENTS: list[dict[str, Any]] = (
+    _crisis_event_pair(
+        "npc_chenlang",
+        [
+            {
+                "type": "any",
+                "items": [
+                    {
+                        "type": "stat",
+                        "key": "social",
+                        "op": ">=",
+                        "value": ARC_CHENLANG_SOCIAL_THRESHOLD,
+                    },
+                    {
+                        "type": "rel",
+                        "key": "npc_chenlang",
+                        "op": ">=",
+                        "value": ARC_CHENLANG_REL_THRESHOLD,
+                    },
+                ],
+            }
+        ],
+    )
+    + _crisis_event_pair(
+        "npc_sumo",
+        [
+            {
+                "type": "stat",
+                "key": "social",
+                "op": ">=",
+                "value": ARC_SUMO_SOCIAL_THRESHOLD,
+            }
+        ],
+    )
+    + _crisis_event_pair(
+        "npc_xiaoyou",
+        [
+            {
+                "type": "any",
+                "items": [
+                    {
+                        "type": "stat",
+                        "key": "social",
+                        "op": ">=",
+                        "value": ARC_XIAOYOU_SOCIAL_THRESHOLD,
+                    },
+                    {
+                        "type": "stat",
+                        "key": "interest",
+                        "op": ">=",
+                        "value": ARC_XIAOYOU_INTEREST_THRESHOLD,
+                    },
+                ],
+            }
+        ],
+    )
+)
 
 STORY_EVENTS: list[dict[str, Any]] = [
     {

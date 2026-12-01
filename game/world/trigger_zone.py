@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
+from game.core.state import NPC_IDS, npc_arc_status
 from game.world.map_data import CAMPUS_SCENE, Interactable, MapData
 
 # 多个交互点同时在范围内时，距离相同时的选择顺序
@@ -39,11 +41,27 @@ def candidate_distance(candidate: Candidate, x: float, y: float) -> float:
     return (dx * dx + dy * dy) ** 0.5
 
 
-def make_candidates(map_data: MapData, scene: str) -> tuple[Candidate, ...]:
-    """取某场景（campus 或建筑 id）下全部交互点，坐标统一换算到世界坐标。"""
-    return tuple(
-        Candidate(ia, *map_data.to_world(ia)) for ia in map_data.interactables_for(scene)
-    )
+def npc_migrated_outdoors(map_data: MapData, state: Any, npc_id: str) -> bool:
+    """NPC 是否正处于低谷期且已迁移至室外危机站位。"""
+    if state is None or getattr(state, "flags", None) is None:
+        return False
+    if npc_id not in NPC_IDS or map_data.crisis_spot_for_npc(npc_id) is None:
+        return False
+    return npc_arc_status(state, npc_id) == "wavering"
+
+
+def make_candidates(map_data: MapData, scene: str, state: Any = None) -> tuple[Candidate, ...]:
+    """取某场景（campus 或建筑 id）下的激活交互点，坐标统一换算到世界坐标。"""
+    out: list[Candidate] = []
+    for ia in map_data.interactables_for(scene):
+        if scene != CAMPUS_SCENE and ia.type == "npc" and npc_migrated_outdoors(map_data, state, ia.target):
+            continue
+        out.append(Candidate(ia, *map_data.to_world(ia)))
+    if scene == CAMPUS_SCENE:
+        for ia in map_data.outdoor_crisis_interactables:
+            if npc_migrated_outdoors(map_data, state, ia.target):
+                out.append(Candidate(ia, *map_data.to_world(ia)))
+    return tuple(out)
 
 
 def _priority_key(candidate: Candidate) -> int:

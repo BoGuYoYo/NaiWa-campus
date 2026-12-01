@@ -7,11 +7,22 @@
 
 from __future__ import annotations
 
+from game.core.state import NPC_IDS, npc_arc_status
 from game.ui import theme
 from game.ui.widgets import UILabel, StatBar, UIIcon, UIPanel, UITransform, UIWidget
 
-NPC_IDS = ("npc_sumo", "npc_chenlang", "npc_xiaoyou")
 REL_MAX = 100
+
+_ARC_TAG_FALLBACKS = {
+    "wavering": "[动摇!]",
+    "persisted": "[已重拾]",
+    "abandoned": "[已放弃]",
+}
+_ARC_TAG_COLORS = {
+    "wavering": theme.COLOR_WARN,
+    "persisted": theme.COLOR_GAIN,
+    "abandoned": theme.COLOR_SECONDARY,
+}
 
 
 class TabPanel(UIWidget):
@@ -49,9 +60,13 @@ class TabPanel(UIWidget):
         UILabel(root, transform, rel_x, y + 6 + 2 * theme.LINE_HEIGHT,
                 text_db.get("ui.tab.rel_title"), color=theme.COLOR_SECONDARY)
         self.rel_labels: dict[str, UILabel] = {}
+        self.rel_status_labels: dict[str, UILabel] = {}
         for i, npc_id in enumerate(NPC_IDS):
             row_y = y + 6 + 3 * theme.LINE_HEIGHT + 4 + i * theme.LINE_HEIGHT
             self.rel_labels[npc_id] = UILabel(root, transform, rel_x, row_y, "")
+            status_label = UILabel(root, transform, rel_x + 118, row_y, "")
+            status_label.hide()
+            self.rel_status_labels[npc_id] = status_label
         self.semester_left_label = UILabel(
             root, transform, rel_x, y + 6 + 6 * theme.LINE_HEIGHT + 6,
             "", color=theme.COLOR_SECONDARY,
@@ -92,12 +107,26 @@ class TabPanel(UIWidget):
                     self.rel_labels[npc_id].set_text(self.text_db.get(clue_id))
                 else:
                     self.rel_labels[npc_id].set_text(self.text_db.get("ui.tab.unknown_npc"))
+            self._update_arc_status_label(state, npc_id)
 
         # 每学期 2 天；当天还没过完，所以剩余天数要含今天（旧版第 2 天显示 0 天）
         days_left = max(0, 2 - state.day + 1)
         self.semester_left_label.set_text(
             self.text_db.get("ui.tab.semester_left", days=days_left)
         )
+
+    def _update_arc_status_label(self, state, npc_id: str) -> None:
+        label = self.rel_status_labels[npc_id]
+        status = npc_arc_status(state, npc_id)
+        if status not in _ARC_TAG_FALLBACKS:
+            label.set_text("")
+            label.hide()
+            return
+        text_id = f"ui.tab.arc.{status}"
+        text = self.text_db.get_raw(text_id) if self.text_db.has(text_id) else _ARC_TAG_FALLBACKS[status]
+        label.set_text(text)
+        label.set_color(_ARC_TAG_COLORS[status])
+        label.show()
 
     def toggle(self) -> bool:
         if self.visible:

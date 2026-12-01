@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from game.core.results import ActivityResult
-from game.core.state import GameState
+from game.core.state import GameState, arc_flag, npc_arc_status, npc_short_id
 from game.systems import rng as rng_mod
 from game.systems import spec_data
 from game.systems.content_db import ContentDB, get_db
@@ -105,6 +105,8 @@ class ActivityService:
                 state.flags.add(flag)
                 added_flags.append(flag)
 
+        extra_text_ids = self._advance_npc_support(state, activity_id, added_flags)
+
         # 4) 消耗时段
         state.action_slot += 1
 
@@ -124,6 +126,7 @@ class ActivityService:
         if counter:
             n = (state.counters[counter] - 1) % 3 + 1
             text_ids.append(f"act.{activity_id}.result.{n}")
+        text_ids.extend(extra_text_ids)
 
         return ActivityResult(
             ok=True,
@@ -146,3 +149,29 @@ class ActivityService:
         event = rng.choice(candidates)
         state.event_log.append(event["id"])
         return event["id"]
+
+    @staticmethod
+    def _advance_npc_support(state: GameState, activity_id: str,
+                             added_flags: list[str]) -> list[str]:
+        npc_ids = spec_data.ARC_SUPPORT_ACTIVITIES.get(activity_id, ())
+        if not npc_ids or state.day_index >= spec_data.ARC_CRISIS_DEADLINE_DAY:
+            return []
+        extra_texts: list[str] = []
+        for npc_id in npc_ids:
+            if npc_arc_status(state, npc_id) != "wavering":
+                continue
+            short = npc_short_id(npc_id)
+            support_key = f"arc_{short}_support"
+            state.counters[support_key] = state.counters.get(support_key, 0) + 1
+            comforted_flag = arc_flag(npc_id, "comforted")
+            if (
+                comforted_flag in state.flags
+                and state.counters[support_key] >= spec_data.ARC_SUPPORT_THRESHOLD
+            ):
+                persisted_flag = arc_flag(npc_id, "persisted")
+                state.flags.add(persisted_flag)
+                state.flags.discard(arc_flag(npc_id, "wavering"))
+                state.flags.discard(comforted_flag)
+                added_flags.append(persisted_flag)
+                extra_texts.append(f"act.{activity_id}.arc_{short}_persisted")
+        return extra_texts

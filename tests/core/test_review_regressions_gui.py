@@ -8,6 +8,7 @@ from game import config
 from game.app import NaiwaApp, apply_prc
 from game.core.results import EndingResult
 from game.sim.simulator import run
+from game.ui import theme
 from game.ui.graduation_scene import GraduationScene
 
 pytestmark = pytest.mark.gui
@@ -249,3 +250,47 @@ def test_npc_prompt_matches_rendered_position_and_board_is_reachable(app):
         for _ in range(120):
             room.on_update(1 / 60)
         assert room.tracker.active_id == "ia_course_board"
+
+
+def test_graduation_review_renders_npc_outcomes_inside_canvas(app):
+    report = run("tech_master", seed=42)
+    ending = EndingResult(ending_id=report["ending_id"], highlights=report["highlights"])
+    widget = GraduationScene(app.ui_root, app.ui_transform, app.text, app.registry)
+    try:
+        widget.open(ending, report["final"])
+        widget.on_space()
+        assert widget.npc_outcome_title.is_shown()
+        lines = [label.get_text() for label in widget.npc_outcome_body.labels if label.visible]
+        assert lines
+        assert "放弃考研" in "".join(lines)
+        assert widget.npc_outcome_body.labels[-1].text_node.get_z() > widget.page_hint.text_node.get_z()
+    finally:
+        widget.destroy()
+
+
+def test_event_scene_displays_social_gate_for_chenlang_crisis(app):
+    state = _new_game(app)
+    state.day_index = 8
+    state.stats["social"] = 18
+    state.relationships["npc_chenlang"] = 10
+    state.flags.add("arc_chenlang_wavering")
+
+    app.scenes.push("EventScene", event_id="arc_chenlang_crisis")
+    event_adapter = app.scenes.overlays[-1][1]
+    try:
+        event_widget = event_adapter.widget
+        # 翻过两页正文进入选项阶段
+        event_widget.on_space()
+        event_widget.on_space()
+        event_widget.on_space()
+        event_widget.on_space()
+        assert event_widget._choice_stage is True
+        items = {cid: (enabled, lock) for cid, enabled, lock in event_widget._cursor.items}
+        assert items["empathy"][0] is False
+        assert items["simple_comfort"][0] is True
+        assert items["encourage_quit"][0] is True
+        assert tuple(event_widget.choice_labels[0]._color) == pytest.approx(theme.COLOR_DISABLED)
+        event_widget.on_digit(1)
+        assert "社交" in event_widget.lock_hint.get_text()
+    finally:
+        app.scenes.pop_all()

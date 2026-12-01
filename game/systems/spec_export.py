@@ -30,6 +30,7 @@ def build_rules() -> dict[str, Any]:
     events = (
         [dict(item) for item in spec_data.SEMESTER_EVENTS]
         + [dict(item) for item in spec_data.RELATION_EVENTS]
+        + [dict(item) for item in spec_data.CRISIS_EVENTS]
         + [dict(item) for item in spec_data.STORY_EVENTS]
     )
     return {
